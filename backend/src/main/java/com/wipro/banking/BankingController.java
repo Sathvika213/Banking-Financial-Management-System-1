@@ -24,7 +24,22 @@ class BankingController {
  @PostMapping("/auth/register") ResponseEntity<?> register(@Valid @RequestBody RegisterRequest r){String email=r.email().trim().toLowerCase();if(customers.findByEmail(email).isPresent())throw new ResponseStatusException(HttpStatus.CONFLICT,"This email is already registered");Customer c=customers.save(new Customer(r.fullName().trim(),email,encoder.encode(r.password())));BankAccount a=accounts.save(new BankAccount(newAccountNumber(),c.fullName,r.accountType(),r.initialDeposit(),email));return ResponseEntity.status(201).body(Map.of("message","Registration successful","token",jwt.create(email,c.role),"name",c.fullName,"accountNumber",a.accountNumber));}
  @PostMapping("/auth/login") Map<String,Object> login(@Valid @RequestBody LoginRequest r){String email=r.email().trim().toLowerCase();Customer c=customers.findByEmail(email).orElseThrow(()->new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid email or password"));if(!encoder.matches(r.password(),c.password))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid email or password");return Map.of("token",jwt.create(email,c.role),"name",c.fullName,"email",c.email,"role",c.role);}
  @GetMapping("/me") Map<String,Object> me(Authentication auth){Customer c=customer(auth);return Map.of("id",c.id,"fullName",c.fullName,"email",c.email,"role",c.role);}
- @GetMapping("/accounts") List<BankAccount> myAccounts(Authentication auth){return accounts.findByOwnerEmailOrderByIdAsc(email(auth));}
+@GetMapping("/accounts")
+List<Map<String,Object>> myAccounts(Authentication auth) {
+    return accounts.findByOwnerEmailOrderByIdAsc(email(auth))
+        .stream()
+        .map(a -> {
+            Map<String,Object> account = new HashMap<>();
+            account.put("id", a.id);
+            account.put("accountNumber", a.accountNumber);
+            account.put("accountHolder", a.accountHolder);
+            account.put("accountType", a.accountType);
+            account.put("balance", a.balance);
+            account.put("status", a.status);
+            return account;
+        })
+        .toList();
+}
  @PostMapping("/accounts") ResponseEntity<?> createAccount(Authentication auth,@RequestBody Map<String,String> r){String e=email(auth);Customer c=customer(auth);String type=r.getOrDefault("accountType","SAVINGS");if(!Set.of("SAVINGS","CURRENT").contains(type))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid account type");BankAccount a=accounts.save(new BankAccount(newAccountNumber(),c.fullName,type,BigDecimal.ZERO,e));return ResponseEntity.status(201).body(a);}
  @GetMapping("/transactions") List<BankTransaction> history(Authentication auth){return transactions.findTop100ByOwnerEmailOrderByCreatedAtDesc(email(auth));}
  @PostMapping("/accounts/{id}/deposit") @Transactional Map<String,Object> deposit(@PathVariable Long id,@Valid @RequestBody MoneyRequest r,Authentication auth){BankAccount a=ownedAccount(id,auth);a.balance=a.balance.add(r.amount());accounts.save(a);return tx("DEPOSIT",null,a.accountNumber,r.amount(),desc(r,"Cash deposit"),email(auth));}
